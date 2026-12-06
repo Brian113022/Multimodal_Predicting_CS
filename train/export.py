@@ -66,13 +66,14 @@ def export_late_fusion_bundle(
         output_dir: Path,
         deployment_dir: Path,
 ) -> Path:
-    """Persist deployable inference routes that always include Clinical.
+    """Persist the deployable inference routes.
 
-    Clinical-only uses its strongest base model. Each Clinical-containing pair
-    uses whichever selected early- or late-fusion winner has the higher
-    development CV AUC. All three inputs use the selected full Late_Fusion
-    model. Muscle-only, Radiomics-only, and Muscle+Radiomics are intentionally
-    unavailable for deployment.
+    Clinical-only uses its selected single-domain model. Every pair
+    (Clinical+Muscle, Clinical+Radiomics, Muscle+Radiomics) always uses the
+    early-fusion winner selected for that pair; there is no early/late choice
+    by AUC because pairwise late fusion is no longer trained. All three inputs
+    use the selected full Late_Fusion model. Muscle-only and Radiomics-only are
+    not deployed.
 
     ``deployment_dir`` is where the bundle and route artifacts land. The main
     training workflow writes directly to the project's artifacts directory.
@@ -132,10 +133,17 @@ def export_late_fusion_bundle(
             route_modalities: Sequence[str],
             strategy: str,
     ) -> Dict[str, Any]:
+        if strategy == "late_fusion":
+            route_type = "late_fusion"
+        elif len(route_modalities) == 1:
+            route_type = "single_domain"
+        else:
+            route_type = "early_fusion"
         return {
             "dataset": dataset_name,
             "modalities": list(route_modalities),
             "strategy": strategy,
+            "route_type": route_type,
             "model_name": model_name,
             "pipeline": result.fitted_model,
             "features": list(result.selected_features),
@@ -157,52 +165,30 @@ def export_late_fusion_bundle(
         ),
     }
 
+    # Route keys list modalities in the fixed Clinical, Muscle, Radiomics
+    # order the web predictor uses to look them up. The early-fusion dataset
+    # names keep their training names (Radiomics_Muscle is Muscle+Radiomics).
     pair_datasets = {
-        ("Clinical", "Muscle"): (
-            "Clinical_Muscle", "Late_Fusion_Clinical_Muscle"
-        ),
-        ("Clinical", "Radiomics"): (
-            "Clinical_Radiomics", "Late_Fusion_Clinical_Radiomics"
-        ),
+        ("Clinical", "Muscle"): "Clinical_Muscle",
+        ("Clinical", "Radiomics"): "Clinical_Radiomics",
+        ("Muscle", "Radiomics"): "Radiomics_Muscle",
     }
-    for pair_modalities, (early_dataset, late_dataset) in pair_datasets.items():
-        candidates = []
+    for pair_modalities, early_dataset in pair_datasets.items():
         early_keys = [
             key for key in final_results if key.startswith(f"{early_dataset}|")
         ]
-        if len(early_keys) == 1:
-            early_model_name = early_keys[0].split("|", 1)[1]
-            early_result = final_results[early_keys[0]]
-            candidates.append((
-                early_result.selected_cv_evaluation.metrics_cv_mean["AUC"],
-                early_dataset,
-                early_model_name,
-                early_result,
-                "direct",
-            ))
-        late_model_name = late_winner_names.get(late_dataset)
-        late_key = (
-            f"{late_dataset}|{late_model_name}" if late_model_name else None
-        )
-        if late_key in final_results:
-            pair_late_result = final_results[late_key]
-            candidates.append((
-                pair_late_result.selected_cv_evaluation.metrics_cv_mean["AUC"],
-                late_dataset,
-                late_model_name,
-                pair_late_result,
-                "late_fusion",
-            ))
-        if not candidates:
+        if len(early_keys) != 1:
             raise RuntimeError(
-                f"Cannot export deployment route for pair {pair_modalities}."
+                f"Expected one selected early-fusion result for "
+                f"{early_dataset}; found {len(early_keys)}."
             )
-        _, dataset_name, model_name, result, strategy = max(
-            candidates, key=lambda candidate: candidate[0]
-        )
-        route_key = "+".join(pair_modalities)
-        routing_models[route_key] = route_payload(
-            dataset_name, model_name, result, pair_modalities, strategy
+        result_key = early_keys[0]
+        routing_models["+".join(pair_modalities)] = route_payload(
+            early_dataset,
+            result_key.split("|", 1)[1],
+            final_results[result_key],
+            pair_modalities,
+            "direct",
         )
 
     routing_models["Clinical+Muscle+Radiomics"] = route_payload(
@@ -212,6 +198,21 @@ def export_late_fusion_bundle(
         modalities,
         "late_fusion",
     )
+
+    clinical_form_schema = build_clinical_form_schema(clinical_result)
+    form_features = {field["name"] for field in clinical_form_schema}
+    for route_key, route in routing_models.items():
+        if route["strategy"] != "direct":
+            continue
+        uncollected = [
+            feature for feature in route["features"]
+            if feature.startswith("Clinical___") and feature not in form_features
+        ]
+        if uncollected:
+            raise RuntimeError(
+                f"Route {route_key} needs Clinical features the web form does "
+                f"not collect: {uncollected}"
+            )
 
     bundle = {
         "bundle_type": "fusion_subsidence_full_late_fusion",
@@ -226,17 +227,17 @@ def export_late_fusion_bundle(
             "decision_threshold": float(late_result.decision_threshold),
         },
         "routing_models": routing_models,
-        "clinical_form_schema": build_clinical_form_schema(
-            final_results[f"Clinical|{base_winner_names['Clinical']}"]
-        ),
+        "clinical_form_schema": clinical_form_schema,
         "metadata": {
             "experiment_output": str(output_dir),
             "training_script": "train/train.py",
+            "configurations": 8,
             "inference_note": (
-                "Clinical is required for every prediction. An optional Muscle "
-                "and/or Radiomics input selects the strongest matching "
-                "development-validated route; late-fusion routes consume "
-                "ordered base probabilities."
+                "The supplied inputs select a fixed route: Clinical uses its "
+                "single-domain model; Clinical+Muscle, Clinical+Radiomics and "
+                "Muscle+Radiomics use their selected early-fusion models; "
+                "Clinical+Muscle+Radiomics uses the full late-fusion model, "
+                "which consumes the ordered base probabilities."
             ),
         },
     }
@@ -252,6 +253,7 @@ def export_late_fusion_bundle(
         "Clinical": "clinical.pkl",
         "Clinical+Muscle": "clinical_muscle.pkl",
         "Clinical+Radiomics": "clinical_radiomics.pkl",
+        "Muscle+Radiomics": "muscle_radiomics.pkl",
         "Clinical+Muscle+Radiomics": "late_fusion.pkl",
     }
     route_artifact_paths = {}
@@ -281,9 +283,7 @@ def export_late_fusion_bundle(
 
     # Remove route artifacts that are no longer valid when rerunning into an
     # existing artifacts directory.
-    for obsolete_file_name in (
-            "muscle.pkl", "radiomics.pkl", "muscle_radiomics.pkl",
-    ):
+    for obsolete_file_name in ("muscle.pkl", "radiomics.pkl"):
         (deployment_dir / obsolete_file_name).unlink(missing_ok=True)
 
     manifest = {

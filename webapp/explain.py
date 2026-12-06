@@ -23,7 +23,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from .clinical_schema import CLINICAL_LABELS
-from .inference import MODALITIES, PredictionInputError
+from .inference import FULL_ROUTE, MODALITIES, PredictionInputError
 
 
 BACKGROUND_SOURCES = {
@@ -70,12 +70,15 @@ class ShapExplainer:
                 raise PredictionInputError(f"{modality} must be a JSON object of feature values.")
             supplied[modality.lower()] = value
         prediction = self.predictor.predict(**supplied)
-        if prediction["fusion_strategy"] != "late_fusion":
+        route_key = prediction["route_key"]
+        # Single-domain and early-fusion routes keep the direct-model
+        # behaviour: they are predicted but not explained here.
+        if route_key != FULL_ROUTE or prediction["fusion_strategy"] != "late_fusion":
             raise ExplanationUnavailableError(
-                "SHAP is only available for late-fusion predictions. "
-                "The selected prediction does not use late fusion."
+                "SHAP is only available for the full Clinical + Muscle + "
+                f"Radiomics late-fusion prediction; this prediction used the "
+                f"{prediction['route_type_label'].lower()} route {route_key}."
             )
-        route_key = "+".join(prediction["input_modalities"])
         features, feature_groups = self._feature_layout(route_key)
         values = {}
         for modality, names in feature_groups.items():

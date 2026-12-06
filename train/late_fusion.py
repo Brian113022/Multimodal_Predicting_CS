@@ -1,4 +1,4 @@
-"""Train and externally validate pairwise and full late-fusion models."""
+"""Train and externally validate the full three-domain late-fusion model."""
 
 import json
 

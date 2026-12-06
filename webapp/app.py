@@ -77,6 +77,8 @@ def create_app(config_object=Config) -> Flask:
     app = Flask(__name__)
     app.request_class = MedicalUploadRequest
     app.config.from_object(config_object)
+    # Flask 3 ignores JSON_SORT_KEYS; keep route tables in their stored order.
+    app.json.sort_keys = app.config.get("JSON_SORT_KEYS", True)
     app.extensions["extraction_file_signer"] = URLSafeTimedSerializer(secrets.token_hex(32), salt="extraction-files")
 
     predictor = None
@@ -324,22 +326,13 @@ def create_app(config_object=Config) -> Flask:
                 "message": "Request body must be a JSON object.",
             }), 400
 
-        clinical = payload.get("clinical", {})
-        if clinical is None:
-            clinical = {}
-        if not isinstance(clinical, dict):
+        clinical = payload.get("clinical")
+        if clinical in (None, "", {}):
+            clinical = None
+        elif not isinstance(clinical, dict):
             return jsonify({
                 "error": "invalid_clinical_payload",
                 "message": "clinical must be a JSON object.",
-            }), 422
-        if not clinical:
-            return jsonify({
-                "error": "clinical_required",
-                "message": (
-                    "Complete all Clinical fields before prediction. Muscle "
-                    "and Radiomics inputs may be uploaded in any order."
-                ),
-                "details": {"required_modality": "Clinical"},
             }), 422
 
         # Extracted features travel with the request; the server keeps no
@@ -371,8 +364,14 @@ def create_app(config_object=Config) -> Flask:
                 radiomics=modality_features.get("Radiomics"),
             )
         except PredictionInputError as exc:
+            # No Clinical and not both imaging modalities: no route can run.
+            error = (
+                "clinical_required"
+                if exc.details.get("required_modality") == "Clinical"
+                else "incomplete_features"
+            )
             return jsonify({
-                "error": "incomplete_features",
+                "error": error,
                 "message": str(exc),
                 "details": exc.details,
             }), 422

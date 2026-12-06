@@ -1,8 +1,8 @@
+`
+
 # Deployment
 
-This folder contains the native deployment CLI, process supervisor and optional
-Windows Task Scheduler / macOS LaunchAgent integration. The Flask application
-remains in `webapp/`. Use the same Python environment as training and the web app.
+This folder contains the native deployment CLI, process supervisor and optional Windows Task Scheduler / macOS LaunchAgent integration. The Flask application remains in  `webapp/`. Use the same Python environment as training and the web app.
 
 ## Commands
 
@@ -21,16 +21,7 @@ The default action, `run`, checks local prerequisites, performs Cloudflare tunne
 setup if necessary, stops the managed deployment, then starts a fresh supervisor
 and verifies the public endpoint. Running the command again restarts deployment.
 `stop` terminates the managed app, tunnel and supervisor and records an explicit
-stop so startup tasks cannot revive them until `run` or `start` is used.
-`start` keeps an already-running deployment; `restart` stops and starts it.
-If an app outside deployment owns the port, `run` reports the conflict instead
-of killing that app.
-Deployment commands run without interactive yes/no prompts. Setup applies the
-configured DNS/tunnel changes automatically after validating the resources.
-cloudflared must be installed outside this project, available on `PATH` or through
-`CLOUDFLARED_PATH`. Deployment never downloads a local copy. On Windows it also
-checks standard shared installation folders when the current terminal has an
-outdated `PATH`. Install once with `winget install --id Cloudflare.cloudflared --exact` (Windows) or `brew install cloudflared` (macOS).
+stop so startup tasks cannot revive them until `run` or `start` is used.  `start`keeps an already-running deployment;`restart`stops and starts it. If an app outside deployment owns the port,`run`reports the conflict instead of killing that app. Deployment commands run without interactive yes/no prompts. Setup applies the configured DNS/tunnel changes automatically after validating the resources. cloudflared must be installed outside this project, available on`PATH`or through`CLOUDFLARED_PATH`. Deployment never downloads a local copy. On Windows it also checks standard shared installation folders when the current terminal has an outdated `PATH`. Install once with `winget install --id Cloudflare.cloudflared --exact`(Windows) or`brew install cloudflared` (macOS).
 
 For local use without a public tunnel, run `python -m webapp.app` directly.
 This direct command does not start the deployment supervisor.

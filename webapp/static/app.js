@@ -494,7 +494,13 @@ async function submitPrediction(event) {
   clearLateFusionExplanation();
 
   const clinicalStatus = getClinicalStatus();
-  if (!clinicalStatus.complete) {
+  const imagingReady = ["Muscle", "Radiomics"].every(
+    (modality) => state.uploads[modality]?.features_ready && state.uploads[modality]?.features,
+  );
+  // Muscle + Radiomics is the one route without Clinical. Clinical fields that
+  // were started must still be finished, so typed values are never ignored.
+  const useClinical = clinicalStatus.complete || clinicalStatus.started || !imagingReady;
+  if (useClinical && !clinicalStatus.complete) {
     clearClinicalValidation();
     clinicalStatus.missing.forEach((field) => {
       document.getElementById(field.name)?.classList.add("is-invalid");
@@ -502,8 +508,12 @@ async function submitPrediction(event) {
     const first = document.getElementById(clinicalStatus.missing[0]?.name);
     first?.scrollIntoView({ behavior: "smooth", block: "center" });
     first?.focus({ preventScroll: true });
+    const reason = clinicalStatus.started
+      ? "Complete or correct"
+      : "Clinical, Surgery and Xray information is required unless both muscle and radiomic features "
+        + "have been extracted. Complete";
     showAlert(
-      `Clinical, Surgery and Xray information is required. Complete or correct the ${clinicalStatus.missing.length} `
+      `${reason} the ${clinicalStatus.missing.length} `
         + `highlighted field${clinicalStatus.missing.length === 1 ? "" : "s"}: `
         + `${clinicalStatus.missing.map((field) => field.label).join(", ")}.`,
       "warning",
@@ -512,7 +522,7 @@ async function submitPrediction(event) {
   }
 
   const body = {
-    clinical: collectClinicalValues(),
+    clinical: useClinical ? collectClinicalValues() : null,
     muscle: state.uploads.Muscle?.features,
     radiomics: state.uploads.Radiomics?.features,
   };
@@ -565,6 +575,7 @@ function renderResult(result) {
   document.getElementById("result-inputs").textContent =
     (result.input_modalities || []).join(" + ") || "—";
   document.getElementById("result-model").textContent = [
+    result.route_type_label,
     result.selected_route,
     result.model_name,
   ].filter(Boolean).join(" · ") || "—";
@@ -602,9 +613,14 @@ function getClinicalStatus() {
     return !input || input.value === "" || !input.validity.valid;
   });
   const completed = state.clinicalFields.length - missing.length;
+  const started = state.clinicalFields.some((field) => {
+    const input = document.getElementById(field.name);
+    return Boolean(input) && (input.value !== "" || input.validity.badInput);
+  });
   return {
     complete: missing.length === 0,
     partiallyComplete: completed > 0 && missing.length > 0,
+    started,
     missing,
   };
 }
@@ -627,13 +643,13 @@ function renderModelRoutes(routes) {
   const caption = document.createElement("p");
   caption.className = "model-routes-caption";
   caption.textContent =
-    "The route is chosen automatically from the inputs you provide.";
+    "The route is fixed by the inputs you provide. Values are those of the loaded model for each route.";
   panel.appendChild(caption);
 
   const table = document.createElement("table");
   table.className = "table table-sm model-routes-table mb-0";
   const head = table.createTHead().insertRow();
-  ["Inputs", "Strategy", "Model", "CV AUC", "Threshold"].forEach((title, index) => {
+  ["Inputs", "Type", "Model", "CV AUC", "Threshold"].forEach((title, index) => {
     const cell = document.createElement("th");
     cell.scope = "col";
     cell.textContent = title;
@@ -650,8 +666,10 @@ function renderModelRoutes(routes) {
     label.scope = "row";
     label.textContent = routeKey.split("+").join(" + ");
     row.appendChild(label);
-    row.insertCell().textContent = (route.strategy || "").replace("_", " ");
-    row.insertCell().textContent = route.model_name || "—";
+    row.insertCell().textContent = route.route_type_label || "—";
+    const model = row.insertCell();
+    model.textContent = route.model_name || "—";
+    if (route.dataset) model.title = `Trained configuration: ${route.dataset}`;
     [route.selection_cv_auc, route.decision_threshold].forEach((value) => {
       const cell = row.insertCell();
       cell.className = "text-end";
@@ -937,8 +955,9 @@ function clearLateFusionExplanation() {
 
 async function loadLateFusionExplanation(body, prediction) {
   clearLateFusionExplanation();
-  // Clinical-only/direct models remain usable, but are not late fusion.
-  if (prediction.fusion_strategy !== "late_fusion") return;
+  // Only the full Clinical + Muscle + Radiomics late fusion has end-to-end
+  // SHAP; single-domain and early-fusion routes are direct models.
+  if (!prediction.shap_available) return;
 
   const section = document.getElementById("explain-section");
   const plots = document.getElementById("explain-plots");

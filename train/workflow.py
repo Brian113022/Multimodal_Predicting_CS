@@ -40,10 +40,11 @@ def run_training(config: TrainingConfig):
             "External validation is the only test cohort in this pipeline; "
             "disabling it would leave nothing to evaluate the winners on."
         )
+    # Eight configurations in total: the three single-domain and four early-
+    # fusion models above plus this one full three-domain late fusion. The
+    # Clinical -> Muscle -> Radiomics order is the meta-feature order export
+    # and the web predictor check.
     late_fusion_sets = {
-        "Late_Fusion_Clinical_Radiomics": ["Clinical", "Radiomics"],
-        "Late_Fusion_Clinical_Muscle": ["Clinical", "Muscle"],
-        "Late_Fusion_Radiomics_Muscle": ["Radiomics", "Muscle"],
         "Late_Fusion": ["Clinical", "Muscle", "Radiomics"],
     }
     output_dir = config.output_dir
@@ -88,8 +89,8 @@ def run_training(config: TrainingConfig):
     state = TrainingState()
 
     print(
-        "\nSTARTING ML9 AUC-FIRST: SINGLE/PAIRWISE/FULL EARLY FUSION "
-        "+ ALL-STANDARD-MODEL LATE FUSION + AUC OPTUNA"
+        "\nSTARTING ML9 AUC-FIRST (8 CONFIGURATIONS): SINGLE/PAIRWISE/FULL "
+        "EARLY FUSION + FULL THREE-DOMAIN LATE FUSION + AUC OPTUNA"
     )
     print(
         f"Development cohort: all {len(fusion.common_index)} aligned internal "

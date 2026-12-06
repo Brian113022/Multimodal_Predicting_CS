@@ -18,9 +18,6 @@ PUBLICATION_MODEL_ORDER = (
     "Clinical_Muscle",
     "Radiomics_Muscle",
     "Full_Fusion",
-    "Late_Fusion_Clinical_Radiomics",
-    "Late_Fusion_Clinical_Muscle",
-    "Late_Fusion_Radiomics_Muscle",
     "Late_Fusion",
 )
 PUBLICATION_META_MODEL_ORDER = (
@@ -58,9 +55,6 @@ PUBLICATION_DISPLAY_NAMES = {
     "Clinical_Muscle": "Clinical + Muscle (Early)",
     "Radiomics_Muscle": "Radiomics + Muscle (Early)",
     "Full_Fusion": "Full Fusion (Early)",
-    "Late_Fusion_Clinical_Radiomics": "Clinical + Radiomics (Late)",
-    "Late_Fusion_Clinical_Muscle": "Clinical + Muscle (Late)",
-    "Late_Fusion_Radiomics_Muscle": "Radiomics + Muscle (Late)",
     "Late_Fusion": "Full Late Fusion (Stacking)",
 }
 @dataclass(frozen=True)

@@ -1,4 +1,8 @@
-"""Load and execute the persisted full Late-Fusion inference graph."""
+"""Load the exported model bundle and run the route matching the inputs.
+
+Clinical uses its single-domain model; each pair of modalities uses its
+early-fusion model; all three use the full late-fusion model.
+"""
 
 import math
 import sys
@@ -29,12 +33,47 @@ EXPECTED_META_FEATURES = (
     "Muscle_Probability",
     "Radiomics_Probability",
 )
-CLINICAL_REQUIRED_ROUTES = {
+FULL_ROUTE = "Clinical+Muscle+Radiomics"
+# Every route the web can serve. Keys list modalities in MODALITIES order.
+SUPPORTED_ROUTES = (
     "Clinical",
     "Clinical+Muscle",
     "Clinical+Radiomics",
-    "Clinical+Muscle+Radiomics",
+    "Muscle+Radiomics",
+    FULL_ROUTE,
+)
+# Bundles exported before Muscle+Radiomics was deployed lack that route; they
+# stay loadable (so a backed-up bundle can be restored) and simply cannot
+# serve it.
+REQUIRED_ROUTES = set(SUPPORTED_ROUTES) - {"Muscle+Radiomics"}
+ROUTE_TYPE_LABELS = {
+    "single_domain": "Single-domain",
+    "early_fusion": "Early fusion",
+    "late_fusion": "Late fusion",
 }
+
+
+def route_type(route: Mapping[str, Any]) -> str:
+    """Single-domain, early or late fusion, from what the route actually runs.
+
+    The strategy decides: a late-fusion route stacks base probabilities, a
+    direct route feeds raw features to one model (single-domain for one
+    modality, early fusion for several). A stored label is only trusted when
+    it agrees with that.
+    """
+    if route.get("strategy") == "late_fusion":
+        derived = "late_fusion"
+    elif len(route.get("modalities", [])) == 1:
+        derived = "single_domain"
+    else:
+        derived = "early_fusion"
+    stored = route.get("route_type")
+    if stored is not None and stored != derived:
+        raise BundleValidationError(
+            f"Route {route.get('dataset')} is labelled {stored!r} but its "
+            f"strategy makes it {derived!r}."
+        )
+    return derived
 
 
 class BundleValidationError(RuntimeError):
@@ -120,25 +159,45 @@ class LateFusionPredictor:
             if not isinstance(routing_models, dict):
                 raise BundleValidationError("Bundle has no routing_models mapping.")
             actual_routes = set(routing_models)
-            missing_routes = CLINICAL_REQUIRED_ROUTES - actual_routes
+            missing_routes = REQUIRED_ROUTES - actual_routes
             if missing_routes:
                 raise BundleValidationError(
                     f"Bundle is missing inference routes: {sorted(missing_routes)}"
                 )
-            unsupported_routes = actual_routes - CLINICAL_REQUIRED_ROUTES
+            unsupported_routes = actual_routes - set(SUPPORTED_ROUTES)
             if unsupported_routes:
                 raise BundleValidationError(
-                    "Bundle contains routes without required Clinical input: "
+                    "Bundle contains unsupported inference routes: "
                     f"{sorted(unsupported_routes)}"
                 )
             for route_key, route in routing_models.items():
-                if "Clinical" not in route.get("modalities", []):
+                if "+".join(route.get("modalities", [])) != route_key:
                     raise BundleValidationError(
-                        f"Route {route_key} does not include required Clinical input."
+                        f"Route {route_key} lists modalities "
+                        f"{route.get('modalities')} that do not match its key."
                     )
                 if route.get("strategy") not in {"direct", "late_fusion"}:
                     raise BundleValidationError(
                         f"Route {route_key} has an unsupported strategy."
+                    )
+                route_type(route)
+                if route.get("strategy") == "direct":
+                    foreign = [
+                        feature for feature in route.get("features", [])
+                        if feature.split("___", 1)[0] not in route["modalities"]
+                    ]
+                    if foreign:
+                        raise BundleValidationError(
+                            f"Route {route_key} uses features outside its "
+                            f"modalities: {foreign[:5]}"
+                        )
+                if (
+                        route_key == FULL_ROUTE
+                        and route.get("strategy") != "late_fusion"
+                ):
+                    raise BundleValidationError(
+                        "The Clinical+Muscle+Radiomics route must be the full "
+                        "late-fusion model."
                     )
                 if not route.get("features"):
                     raise BundleValidationError(
@@ -207,16 +266,28 @@ class LateFusionPredictor:
                     "decision_threshold"
                 ],
             },
+            # Ordered as SUPPORTED_ROUTES; every value is read from the route
+            # that will actually run, never from another route.
             "inference_routes": {
                 route_key: {
                     "dataset": route.get("dataset"),
                     "modalities": route.get("modalities", []),
                     "strategy": route.get("strategy"),
+                    "route_type": route_type(route),
+                    "route_type_label": ROUTE_TYPE_LABELS[route_type(route)],
                     "model_name": route.get("model_name"),
                     "selection_cv_auc": route.get("selection_cv_auc"),
                     "decision_threshold": route.get("decision_threshold"),
+                    "shap_available": route_key == FULL_ROUTE
+                    and route.get("strategy") == "late_fusion",
                 }
-                for route_key, route in self._routing_models().items()
+                for route_key, route in sorted(
+                    self._routing_models().items(),
+                    key=lambda item: (
+                        SUPPORTED_ROUTES.index(item[0])
+                        if item[0] in SUPPORTED_ROUTES else len(SUPPORTED_ROUTES)
+                    ),
+                )
             },
         }
 
@@ -231,30 +302,38 @@ class LateFusionPredictor:
             "Muscle": muscle,
             "Radiomics": radiomics,
         }
-        if not isinstance(clinical, Mapping) or not clinical:
-            supplied_optional_modalities = [
-                modality for modality in ("Muscle", "Radiomics")
-                if isinstance(payloads[modality], Mapping) and payloads[modality]
-            ]
-            raise PredictionInputError(
-                "Complete all Clinical fields before prediction or adding "
-                "Muscle/Radiomics inputs.",
-                {
-                    "required_modality": "Clinical",
-                    "supplied_optional_modalities": supplied_optional_modalities,
-                },
-            )
+        for modality, payload in payloads.items():
+            if payload is not None and not isinstance(payload, Mapping):
+                raise PredictionInputError(
+                    f"{modality} features must be a JSON object.",
+                    {"modality": modality},
+                )
         available_modalities = [
             modality
             for modality in MODALITIES
             if isinstance(payloads[modality], Mapping) and payloads[modality]
         ]
         route_key = "+".join(available_modalities)
-        route = self._routing_models().get(route_key)
+        routes = self._routing_models()
+        route = routes.get(route_key)
         if route is None:
+            if route_key in {"", "Muscle", "Radiomics"}:
+                # Only Muscle+Radiomics can run without Clinical.
+                raise PredictionInputError(
+                    "Complete all Clinical fields, or supply both Muscle and "
+                    "Radiomics features, before prediction.",
+                    {
+                        "required_modality": "Clinical",
+                        "supplied_modalities": available_modalities,
+                        "available_routes": list(routes),
+                    },
+                )
             raise PredictionInputError(
                 f"The loaded bundle has no model for {route_key}.",
-                {"available_modalities": available_modalities},
+                {
+                    "supplied_modalities": available_modalities,
+                    "available_routes": list(routes),
+                },
             )
 
         base_probabilities = {}
@@ -302,9 +381,15 @@ class LateFusionPredictor:
             "predicted_class": predicted_class,
             "classification": "Positive" if predicted_class == 1 else "Negative",
             "input_modalities": available_modalities,
+            "route_key": route_key,
             "selected_route": route.get("dataset", route_key),
             "model_name": route.get("model_name"),
             "fusion_strategy": route["strategy"],
+            "route_type": route_type(route),
+            "route_type_label": ROUTE_TYPE_LABELS[route_type(route)],
+            "selection_cv_auc": route.get("selection_cv_auc"),
+            "shap_available": route_key == FULL_ROUTE
+            and route["strategy"] == "late_fusion",
             "base_probabilities": {
                 modality.lower(): probability
                 for modality, probability in base_probabilities.items()
