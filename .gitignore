@@ -50,5 +50,5 @@ AGENTS.md
 review_reports/
 
 # Fitted models contain patient-level training data
-artifacts_bk/
+artifacts/
 00_MANUSCRIPT/
