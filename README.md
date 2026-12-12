@@ -57,8 +57,9 @@ The pipeline (`train/train.py`) runs these steps:
    (|r| > 0.90), then runs L1-logistic regression with its penalty chosen by
    inner cross-validation. The final model keeps features selected in at least
    3 of 5 folds.
-3. **Model selection per configuration.** It runs 11 configurations: three
-   single-domain models, four early-fusion models and four late-fusion models.
+3. **Model selection per configuration.** It runs 8 configurations: three
+   single-domain models, four early-fusion models (three pairwise and one
+   three-domain) and one three-domain late-fusion model.
    For each configuration it:
    - screens RF, KNN, SVM, LR, LightGBM and XGBoost;
    - tries three class-imbalance strategies: none, class weights and SMOTE
@@ -227,7 +228,7 @@ For an end-to-end verification run with temporary outputs:
 python train/train.py --data-dir "D:\my_dataset\data" --output-dir "outputs\smoke_review" --smoke-test
 ```
 
-The smoke test keeps all six available model algorithms, all 11 model
+The smoke test keeps all six available model algorithms, all 8 model
 configurations and five-fold CV. It reduces Optuna to one trial per shortlisted
 model, bootstrap to 100 iterations, and the SHAP sample/background sizes.
 Required high/low-probability pairs can increase the SHAP case count above the
@@ -301,7 +302,8 @@ the address or port. Using the app:
 
 The full model published in the manuscript is the
 clinical + muscle + radiomics late-fusion route. The clinical, clinical +
-muscle and clinical + radiomics routes are supporting models.
+muscle, clinical + radiomics and muscle + radiomics routes are supporting
+models.
 
 For public deployment with Cloudflare and automatic process recovery, use
 `deployment\run.bat` (Windows) or `sh deployment/run.sh` (macOS). Configuration
