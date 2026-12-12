@@ -189,7 +189,7 @@ to their interpreters or executables:
 ## Data
 
 Patient data are **not** included. Place the six feature tables in
-`data/processed/` as described in [`data/README.md`](data/README.md).
+`data/processed/`, using the header-only CSV files there as templates.
 The data are available from the corresponding author on reasonable request,
 subject to institutional review board approval.
 
