@@ -44,3 +44,11 @@ desktop.ini
 # Deployment credentials, process state, downloaded binaries and logs
 deployment/.deploy/
 webapp/.deploy/
+
+# Local AI agent instructions and review reports
+AGENTS.md
+review_reports/
+
+# Fitted models contain patient-level training data
+artifacts_bk/
+00_MANUSCRIPT/
